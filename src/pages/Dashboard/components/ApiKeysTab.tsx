@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,7 +8,8 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Key, Plus, MoreHorizontal, Trash2, Eye, EyeOff, AlertCircle, X } from 'lucide-react';
+import { Key, Plus, MoreHorizontal, Trash2, Eye, EyeOff, AlertCircle, X, Loader2 } from 'lucide-react';
+import { getApiKeys, createApiKey, deleteApiKey, toggleApiKey, type ApiKey } from '@/services/apiKeyService';
 
 // Provider configuration with icons and colors
 const providers = [
@@ -18,27 +19,13 @@ const providers = [
     { id: 'openai', name: 'OpenAI', color: 'bg-green-500', placeholder: 'sk-...' },
 ];
 
-// Dummy data - will be replaced with API integration
-const dummyApiKeys = [
-    { id: '1', provider: 'google', providerName: 'Google Gemini', name: 'Main Gemini Key', maskedKey: 'AIza...x4Bc', isActive: true, createdAt: '2024-12-01' },
-    { id: '2', provider: 'groq', providerName: 'Groq', name: 'Groq Production', maskedKey: 'gsk_...7kLm', isActive: true, createdAt: '2024-11-28' },
-    { id: '3', provider: 'openai', providerName: 'OpenAI', name: 'GPT-4 Access', maskedKey: 'sk-...9pQr', isActive: false, createdAt: '2024-11-15' },
-];
-
-interface ApiKeyItem {
-    id: string;
-    provider: string;
-    providerName: string;
-    name: string;
-    maskedKey: string;
-    isActive: boolean;
-    createdAt: string;
-}
-
 export const ApiKeysTab = () => {
-    const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>(dummyApiKeys);
+    const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
+    const [loading, setLoading] = useState(true);
     const [showAddForm, setShowAddForm] = useState(false);
     const [showKey, setShowKey] = useState<string | null>(null);
+    const [submitting, setSubmitting] = useState(false);
+    const [error, setError] = useState<string | null>(null);
 
     // Form state
     const [selectedProvider, setSelectedProvider] = useState('');
@@ -46,21 +33,50 @@ export const ApiKeysTab = () => {
     const [apiKeyValue, setApiKeyValue] = useState('');
     const [formError, setFormError] = useState('');
 
+    // Fetch API keys on mount
+    useEffect(() => {
+        fetchApiKeys();
+    }, []);
+
+    const fetchApiKeys = async () => {
+        try {
+            setLoading(true);
+            setError(null);
+            const keys = await getApiKeys();
+            setApiKeys(keys);
+        } catch (err) {
+            setError('Failed to load API keys');
+            console.error('Error fetching API keys:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
     const getProviderConfig = (providerId: string) => {
         return providers.find(p => p.id === providerId) || providers[0];
     };
 
-    const toggleKeyStatus = (id: string) => {
-        setApiKeys(keys => keys.map(key =>
-            key.id === id ? { ...key, isActive: !key.isActive } : key
-        ));
+    const handleToggleKeyStatus = async (id: string) => {
+        try {
+            const updatedKey = await toggleApiKey(id);
+            setApiKeys(keys => keys.map(key =>
+                key._id === id ? { ...key, isActive: updatedKey.isActive } : key
+            ));
+        } catch (err) {
+            console.error('Error toggling API key:', err);
+        }
     };
 
-    const deleteKey = (id: string) => {
-        setApiKeys(keys => keys.filter(key => key.id !== id));
+    const handleDeleteKey = async (id: string) => {
+        try {
+            await deleteApiKey(id);
+            setApiKeys(keys => keys.filter(key => key._id !== id));
+        } catch (err) {
+            console.error('Error deleting API key:', err);
+        }
     };
 
-    const handleAddKey = (e: React.FormEvent) => {
+    const handleAddKey = async (e: React.FormEvent) => {
         e.preventDefault();
         setFormError('');
 
@@ -77,22 +93,26 @@ export const ApiKeysTab = () => {
             return;
         }
 
-        const provider = getProviderConfig(selectedProvider);
-        const newKey: ApiKeyItem = {
-            id: Date.now().toString(),
-            provider: selectedProvider,
-            providerName: provider.name,
-            name: keyName || `${provider.name} Key`,
-            maskedKey: apiKeyValue.substring(0, 4) + '...' + apiKeyValue.substring(apiKeyValue.length - 4),
-            isActive: true,
-            createdAt: new Date().toISOString().split('T')[0],
-        };
+        try {
+            setSubmitting(true);
+            const provider = getProviderConfig(selectedProvider);
+            const newKey = await createApiKey({
+                provider: selectedProvider,
+                name: keyName || `${provider.name} Key`,
+                apiKey: apiKeyValue,
+            });
 
-        setApiKeys([newKey, ...apiKeys]);
-        setShowAddForm(false);
-        setSelectedProvider('');
-        setKeyName('');
-        setApiKeyValue('');
+            setApiKeys([newKey, ...apiKeys]);
+            setShowAddForm(false);
+            setSelectedProvider('');
+            setKeyName('');
+            setApiKeyValue('');
+        } catch (err) {
+            setFormError('Failed to add API key');
+            console.error('Error creating API key:', err);
+        } finally {
+            setSubmitting(false);
+        }
     };
 
     const cancelAdd = () => {
@@ -102,6 +122,29 @@ export const ApiKeysTab = () => {
         setApiKeyValue('');
         setFormError('');
     };
+
+    const getMaskedKey = (key: string) => {
+        if (key.length <= 8) return '****';
+        return key.substring(0, 4) + '...' + key.substring(key.length - 4);
+    };
+
+    if (loading) {
+        return (
+            <div className="flex items-center justify-center h-64">
+                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            </div>
+        );
+    }
+
+    if (error) {
+        return (
+            <div className="flex flex-col items-center justify-center h-64 gap-4">
+                <AlertCircle className="h-10 w-10 text-destructive" />
+                <p className="text-destructive">{error}</p>
+                <Button onClick={fetchApiKeys}>Retry</Button>
+            </div>
+        );
+    }
 
     return (
         <div className="space-y-6">
@@ -215,7 +258,10 @@ export const ApiKeysTab = () => {
                                     </div>
 
                                     <div className="flex gap-2">
-                                        <Button type="submit">Add Key</Button>
+                                        <Button type="submit" disabled={submitting}>
+                                            {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                                            Add Key
+                                        </Button>
                                         <Button type="button" variant="outline" onClick={cancelAdd}>Cancel</Button>
                                     </div>
                                 </form>
@@ -245,7 +291,7 @@ export const ApiKeysTab = () => {
                             const provider = getProviderConfig(apiKey.provider);
                             return (
                                 <motion.div
-                                    key={apiKey.id}
+                                    key={apiKey._id}
                                     initial={{ opacity: 0, y: 10 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     transition={{ delay: index * 0.05 }}
@@ -260,7 +306,7 @@ export const ApiKeysTab = () => {
                                                     <div className="flex items-center gap-2">
                                                         <h3 className="font-medium">{apiKey.name}</h3>
                                                         <Badge variant="outline" className="text-xs">
-                                                            {apiKey.providerName}
+                                                            {provider.name}
                                                         </Badge>
                                                         {!apiKey.isActive && (
                                                             <Badge variant="secondary" className="text-xs">
@@ -270,29 +316,29 @@ export const ApiKeysTab = () => {
                                                     </div>
                                                     <div className="flex items-center gap-2 mt-1">
                                                         <code className="text-sm text-muted-foreground font-mono">
-                                                            {showKey === apiKey.id ? 'sk-xxxxxxxxxxxxxx' : apiKey.maskedKey}
+                                                            {getMaskedKey(apiKey.maskedKey || '')}
                                                         </code>
                                                         <Button
                                                             variant="ghost"
                                                             size="icon"
                                                             className="h-6 w-6"
-                                                            onClick={() => setShowKey(showKey === apiKey.id ? null : apiKey.id)}
+                                                            onClick={() => setShowKey(showKey === apiKey._id ? null : apiKey._id)}
                                                         >
-                                                            {showKey === apiKey.id ?
+                                                            {showKey === apiKey._id ?
                                                                 <EyeOff className="h-3 w-3" /> :
                                                                 <Eye className="h-3 w-3" />
                                                             }
                                                         </Button>
                                                     </div>
                                                     <p className="text-xs text-muted-foreground mt-1">
-                                                        Added: {apiKey.createdAt}
+                                                        Added: {new Date(apiKey.createdAt).toLocaleDateString()}
                                                     </p>
                                                 </div>
                                             </div>
                                             <div className="flex items-center gap-2">
                                                 <Switch
                                                     checked={apiKey.isActive}
-                                                    onCheckedChange={() => toggleKeyStatus(apiKey.id)}
+                                                    onCheckedChange={() => handleToggleKeyStatus(apiKey._id)}
                                                 />
                                                 <DropdownMenu>
                                                     <DropdownMenuTrigger asChild>
@@ -303,7 +349,7 @@ export const ApiKeysTab = () => {
                                                     <DropdownMenuContent align="end">
                                                         <DropdownMenuItem
                                                             className="text-destructive"
-                                                            onClick={() => deleteKey(apiKey.id)}
+                                                            onClick={() => handleDeleteKey(apiKey._id)}
                                                         >
                                                             <Trash2 className="h-4 w-4 mr-2" />
                                                             Delete Key

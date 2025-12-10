@@ -1,42 +1,155 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Search, Upload, FileIcon, MoreHorizontal, Trash2, Download, Eye } from 'lucide-react';
-
-const dummyFiles = [
-    { id: 1, name: 'Q4_Financial_Report.pdf', type: 'pdf', size: '2.4 MB', status: 'uploaded', date: '2024-12-01' },
-    { id: 2, name: 'Project_Proposal.docx', type: 'doc', size: '540 KB', status: 'uploaded', date: '2024-11-28' },
-    { id: 3, name: 'Meeting_Notes.txt', type: 'txt', size: '12 KB', status: 'uploaded', date: '2024-11-25' },
-    { id: 4, name: 'Research_Paper.pdf', type: 'pdf', size: '4.1 MB', status: 'processing', date: '2024-11-20' },
-    { id: 5, name: 'Data_Export.csv', type: 'csv', size: '890 KB', status: 'uploaded', date: '2024-11-18' },
-];
+import { File, MoreHorizontal, Trash2, Download, Eye, AlertCircle, Loader2, FileText, Image, HardDrive, Search } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { getFiles, deleteFile, type FileRecord } from '@/services/fileService';
 
 export const FileManagementTab = () => {
+    const [files, setFiles] = useState<FileRecord[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
+    const [deletingId, setDeletingId] = useState<string | null>(null);
 
-    const filteredFiles = dummyFiles.filter(file =>
-        file.name.toLowerCase().includes(searchQuery.toLowerCase())
+    useEffect(() => {
+        fetchFiles();
+    }, []);
+
+    const fetchFiles = async () => {
+        try {
+            setLoading(true);
+            setError(null);
+            const data = await getFiles();
+            setFiles(data);
+        } catch (err) {
+            setError('Failed to load files');
+            console.error('Error fetching files:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleDeleteFile = async (id: string) => {
+        try {
+            setDeletingId(id);
+            await deleteFile(id);
+            setFiles(files.filter(f => f._id !== id));
+        } catch (err) {
+            console.error('Error deleting file:', err);
+        } finally {
+            setDeletingId(null);
+        }
+    };
+
+    const formatFileSize = (bytes: number) => {
+        if (bytes === 0) return '0 B';
+        const k = 1024;
+        const sizes = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    };
+
+    const getFileIcon = (mimeType: string) => {
+        if (mimeType.startsWith('image/')) return Image;
+        if (mimeType === 'application/pdf') return FileText;
+        return File;
+    };
+
+    const getStatusColor = (status: string) => {
+        switch (status) {
+            case 'processed': return 'bg-green-500';
+            case 'processing': return 'bg-yellow-500';
+            case 'failed': return 'bg-red-500';
+            default: return 'bg-gray-500';
+        }
+    };
+
+    const filteredFiles = files.filter(file =>
+        file.filename.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        file.originalName.toLowerCase().includes(searchQuery.toLowerCase())
     );
+
+    const totalSize = files.reduce((acc, file) => acc + file.size, 0);
+
+    if (loading) {
+        return (
+            <div className="flex items-center justify-center h-64">
+                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            </div>
+        );
+    }
+
+    if (error) {
+        return (
+            <div className="flex flex-col items-center justify-center h-64 gap-4">
+                <AlertCircle className="h-10 w-10 text-destructive" />
+                <p className="text-destructive">{error}</p>
+                <Button onClick={fetchFiles}>Retry</Button>
+            </div>
+        );
+    }
 
     return (
         <div className="space-y-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                     <h2 className="text-xl font-semibold">File Management</h2>
-                    <p className="text-sm text-muted-foreground">Upload and manage your source files in Cloudinary</p>
+                    <p className="text-sm text-muted-foreground">
+                        View and manage all your uploaded files
+                    </p>
                 </div>
-                <Button className="gap-2">
-                    <Upload className="h-4 w-4" />
-                    Upload Files
+                <Button variant="outline" className="gap-2" onClick={fetchFiles}>
+                    <HardDrive className="h-4 w-4" />
+                    Refresh
                 </Button>
             </div>
 
+            {/* Stats */}
+            <div className="grid gap-3 sm:grid-cols-3">
+                <Card className="border-border/50">
+                    <CardContent className="flex items-center gap-3 p-4">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+                            <File className="h-5 w-5 text-primary" />
+                        </div>
+                        <div>
+                            <p className="text-2xl font-bold">{files.length}</p>
+                            <p className="text-xs text-muted-foreground">Total Files</p>
+                        </div>
+                    </CardContent>
+                </Card>
+                <Card className="border-border/50">
+                    <CardContent className="flex items-center gap-3 p-4">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-500/10">
+                            <HardDrive className="h-5 w-5 text-blue-500" />
+                        </div>
+                        <div>
+                            <p className="text-2xl font-bold">{formatFileSize(totalSize)}</p>
+                            <p className="text-xs text-muted-foreground">Total Size</p>
+                        </div>
+                    </CardContent>
+                </Card>
+                <Card className="border-border/50">
+                    <CardContent className="flex items-center gap-3 p-4">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-500/10">
+                            <FileText className="h-5 w-5 text-green-500" />
+                        </div>
+                        <div>
+                            <p className="text-2xl font-bold">
+                                {files.filter(f => f.status === 'processed').length}
+                            </p>
+                            <p className="text-xs text-muted-foreground">Processed</p>
+                        </div>
+                    </CardContent>
+                </Card>
+            </div>
+
             {/* Search */}
-            <div className="relative max-w-sm">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
                     placeholder="Search files..."
                     value={searchQuery}
@@ -45,54 +158,129 @@ export const FileManagementTab = () => {
                 />
             </div>
 
-            {/* Files Grid */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {filteredFiles.map((file) => (
-                    <Card key={file.id} className="group cursor-pointer transition-all hover:shadow-md">
-                        <CardContent className="p-4">
-                            <div className="mb-3 flex items-start justify-between">
-                                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-muted">
-                                    <FileIcon className="h-5 w-5 text-muted-foreground" />
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <Badge variant={file.status === 'uploaded' ? 'default' : 'secondary'}>
-                                        {file.status}
-                                    </Badge>
-                                    <DropdownMenu>
-                                        <DropdownMenuTrigger asChild>
-                                            <Button variant="ghost" size="icon" className="h-8 w-8 opacity-0 group-hover:opacity-100">
-                                                <MoreHorizontal className="h-4 w-4" />
-                                            </Button>
-                                        </DropdownMenuTrigger>
-                                        <DropdownMenuContent align="end">
-                                            <DropdownMenuItem><Eye className="h-4 w-4 mr-2" />Preview</DropdownMenuItem>
-                                            <DropdownMenuItem><Download className="h-4 w-4 mr-2" />Download</DropdownMenuItem>
-                                            <DropdownMenuItem className="text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem>
-                                        </DropdownMenuContent>
-                                    </DropdownMenu>
-                                </div>
-                            </div>
-                            <h3 className="text-sm font-medium truncate mb-1">{file.name}</h3>
-                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                <span>{file.size}</span>
-                                <span>•</span>
-                                <span>{file.date}</span>
-                            </div>
+            {/* Files List */}
+            <div className="space-y-2">
+                <h3 className="text-sm font-medium text-muted-foreground">
+                    {searchQuery ? `${filteredFiles.length} results` : 'Your Files'}
+                </h3>
+
+                {files.length === 0 ? (
+                    <Card className="border-dashed">
+                        <CardContent className="flex flex-col items-center justify-center py-8 text-center">
+                            <File className="h-10 w-10 text-muted-foreground/50 mb-3" />
+                            <p className="text-sm font-medium">No files uploaded yet</p>
+                            <p className="text-xs text-muted-foreground mt-1">
+                                Upload documents to your knowledge bases to see them here
+                            </p>
                         </CardContent>
                     </Card>
-                ))}
-
-                {/* Upload Card */}
-                <Card className="cursor-pointer border-dashed transition-all hover:border-primary hover:bg-muted/50">
-                    <CardContent className="flex h-full min-h-[140px] flex-col items-center justify-center p-6 text-center">
-                        <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-                            <Upload className="h-5 w-5 text-muted-foreground" />
-                        </div>
-                        <p className="text-sm font-medium">Upload Files</p>
-                        <p className="text-xs text-muted-foreground mt-1">Drag & drop or click</p>
-                    </CardContent>
-                </Card>
+                ) : filteredFiles.length === 0 ? (
+                    <Card className="border-dashed">
+                        <CardContent className="flex flex-col items-center justify-center py-8 text-center">
+                            <Search className="h-10 w-10 text-muted-foreground/50 mb-3" />
+                            <p className="text-sm font-medium">No files found</p>
+                            <p className="text-xs text-muted-foreground mt-1">
+                                Try a different search term
+                            </p>
+                        </CardContent>
+                    </Card>
+                ) : (
+                    <div className="grid gap-3">
+                        {filteredFiles.map((file, index) => {
+                            const FileIcon = getFileIcon(file.mimeType);
+                            return (
+                                <motion.div
+                                    key={file._id}
+                                    initial={{ opacity: 0, y: 10 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{ delay: index * 0.03 }}
+                                >
+                                    <Card className={deletingId === file._id ? 'opacity-50' : ''}>
+                                        <CardContent className="flex items-center justify-between p-4">
+                                            <div className="flex items-center gap-4 flex-1 min-w-0">
+                                                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-muted">
+                                                    <FileIcon className="h-5 w-5 text-muted-foreground" />
+                                                </div>
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="flex items-center gap-2">
+                                                        <h3 className="font-medium truncate">{file.originalName}</h3>
+                                                        <Badge
+                                                            variant="outline"
+                                                            className="text-xs shrink-0"
+                                                        >
+                                                            <div className={`h-1.5 w-1.5 rounded-full ${getStatusColor(file.status)} mr-1.5`} />
+                                                            {file.status}
+                                                        </Badge>
+                                                    </div>
+                                                    <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
+                                                        <span>{formatFileSize(file.size)}</span>
+                                                        <span>•</span>
+                                                        <span>{new Date(file.createdAt).toLocaleDateString()}</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <DropdownMenu>
+                                                    <DropdownMenuTrigger asChild>
+                                                        <Button variant="ghost" size="icon" disabled={deletingId === file._id}>
+                                                            {deletingId === file._id ? (
+                                                                <Loader2 className="h-4 w-4 animate-spin" />
+                                                            ) : (
+                                                                <MoreHorizontal className="h-4 w-4" />
+                                                            )}
+                                                        </Button>
+                                                    </DropdownMenuTrigger>
+                                                    <DropdownMenuContent align="end">
+                                                        {file.cloudinaryUrl && (
+                                                            <>
+                                                                <DropdownMenuItem
+                                                                    onClick={() => window.open(file.cloudinaryUrl, '_blank')}
+                                                                >
+                                                                    <Eye className="h-4 w-4 mr-2" />
+                                                                    View
+                                                                </DropdownMenuItem>
+                                                                <DropdownMenuItem
+                                                                    onClick={() => window.open(file.cloudinaryUrl, '_blank')}
+                                                                >
+                                                                    <Download className="h-4 w-4 mr-2" />
+                                                                    Download
+                                                                </DropdownMenuItem>
+                                                            </>
+                                                        )}
+                                                        <DropdownMenuItem
+                                                            className="text-destructive"
+                                                            onClick={() => handleDeleteFile(file._id)}
+                                                        >
+                                                            <Trash2 className="h-4 w-4 mr-2" />
+                                                            Delete
+                                                        </DropdownMenuItem>
+                                                    </DropdownMenuContent>
+                                                </DropdownMenu>
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                </motion.div>
+                            );
+                        })}
+                    </div>
+                )}
             </div>
+
+            {/* Info */}
+            <Card className="bg-muted/30 border-border/50">
+                <CardContent className="p-4">
+                    <div className="flex gap-3">
+                        <HardDrive className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                            <p className="text-sm font-medium">File Storage</p>
+                            <p className="text-xs text-muted-foreground">
+                                Files are stored securely in the cloud (Cloudinary) after being processed and vectorized.
+                                Deleting a file will also remove its chunks from the knowledge base.
+                            </p>
+                        </div>
+                    </div>
+                </CardContent>
+            </Card>
         </div>
     );
 };
